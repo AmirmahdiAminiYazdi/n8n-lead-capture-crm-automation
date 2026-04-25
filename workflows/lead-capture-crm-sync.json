@@ -1,0 +1,682 @@
+{
+  "name": "Lead Capture & CRM Sync",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "new-lead",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "1447ac38-9dc1-4552-9ac2-8aa77577012a",
+      "name": "Webhook - New Lead",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -720,
+        112
+      ],
+      "webhookId": "new-lead-webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ==========================================\n// Lead Validation & Sanitization\n// ==========================================\n// Validates incoming lead data and returns\n// a clean, normalized lead object with a flag\n// indicating whether it's safe to persist.\n\nconst input = $input.first().json;\nconst data = input.body || input;\n\nconst errors = [];\n\n// --- Email validation ---\nconst emailRegex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\nif (!data.email || typeof data.email !== 'string') {\n  errors.push('Email is required');\n} else if (!emailRegex.test(data.email.trim())) {\n  errors.push('Invalid email format');\n}\n\n// --- Name validation ---\nif (!data.name || typeof data.name !== 'string') {\n  errors.push('Name is required');\n} else if (data.name.trim().length < 2) {\n  errors.push('Name too short (min 2 characters)');\n} else if (data.name.trim().length > 100) {\n  errors.push('Name too long (max 100 characters)');\n}\n\n// --- Phone validation (optional) ---\nif (data.phone && typeof data.phone === 'string' && data.phone.trim().length > 0) {\n  const phoneRegex = /^[\\d\\s\\+\\-\\(\\)]{7,20}$/;\n  if (!phoneRegex.test(data.phone.trim())) {\n    errors.push('Invalid phone format');\n  }\n}\n\n// --- Source whitelist ---\nconst allowedSources = ['Website', 'LinkedIn', 'Referral', 'Event', 'Other'];\nconst source = data.source && allowedSources.includes(data.source)\n  ? data.source\n  : 'Website';\n\n// --- Safe string coercion ---\nconst safeString = (v) => (typeof v === 'string' ? v : '').trim();\n\n// --- Build clean lead object ---\nconst lead = {\n  name: safeString(data.name),\n  email: safeString(data.email).toLowerCase(),\n  company: safeString(data.company) || 'Unknown',\n  phone: safeString(data.phone),\n  source: source,\n  status: 'New',\n  created_at: new Date().toISOString(),\n  notes: safeString(data.message) || safeString(data.notes)\n};\n\nreturn [{\n  json: {\n    isValid: errors.length === 0,\n    errors: errors,\n    lead: lead\n  }\n}];"
+      },
+      "id": "7ed28b55-281c-4141-ace9-9fd407b2292a",
+      "name": "Validate & Sanitize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -496,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "is-valid-check",
+              "leftValue": "={{ $json.isValid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "333a655e-780e-4760-9765-1ece1f252ebb",
+      "name": "IF Valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        -272,
+        112
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "search",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Leads",
+          "mode": "name"
+        },
+        "filterByFormula": "={{ \"{Email} = '\" + $json.lead.email + \"'\" }}",
+        "options": {}
+      },
+      "id": "59c8f389-480d-4b54-9dac-c6d34df69247",
+      "name": "Search Existing Lead",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        -48,
+        16
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "existing-check",
+              "leftValue": "={{ $json.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c69f87e7-13bf-4241-9300-bcdd49f50f35",
+      "name": "IF Lead Exists",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        176,
+        16
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Leads",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "id": "={{ $json.id }}",
+            "Notes": "={{ $json.fields.Notes }}",
+            "Name": "={{ $('Validate & Sanitize').first().json.lead.name }}",
+            "Email": "={{ $('Validate & Sanitize').first().json.lead.email }}",
+            "Company": "={{ $('Validate & Sanitize').first().json.lead.company }}",
+            "Phone": "={{ $('Validate & Sanitize').first().json.lead.phone }}",
+            "Source": "={{ $('Validate & Sanitize').first().json.lead.source }}",
+            "Status": "={{ $('Validate & Sanitize').first().json.lead.status }}",
+            "Created_At": "={{ $('Validate & Sanitize').first().json.lead.created_at }}"
+          },
+          "matchingColumns": [
+            "id"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": true
+            },
+            {
+              "id": "Name",
+              "displayName": "Name",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Company",
+              "displayName": "Company",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Source",
+              "displayName": "Source",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "New",
+                  "value": "New"
+                },
+                {
+                  "name": "Contacted",
+                  "value": "Contacted"
+                },
+                {
+                  "name": "Qualified",
+                  "value": "Qualified"
+                },
+                {
+                  "name": "Lost",
+                  "value": "Lost"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Created_At",
+              "displayName": "Created_At",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Notes",
+              "displayName": "Notes",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "17a7ba2a-67b6-40e2-ad15-f759fe288979",
+      "name": "Update Existing Lead",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        400,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "create",
+        "base": {
+          "__rl": true,
+          "value": "YOUR_AIRTABLE_BASE_ID",
+          "mode": "id"
+        },
+        "table": {
+          "__rl": true,
+          "value": "Leads",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Name": "={{ $('Validate & Sanitize').first().json.lead.name }}",
+            "Email": "={{ $('Validate & Sanitize').first().json.lead.email }}",
+            "Company": "={{ $('Validate & Sanitize').first().json.lead.company }}",
+            "Phone": "={{ $('Validate & Sanitize').first().json.lead.phone }}",
+            "Source": "={{ $('Validate & Sanitize').first().json.lead.source }}",
+            "Status": "={{ $('Validate & Sanitize').first().json.lead.status }}",
+            "Created_At": "={{ $('Validate & Sanitize').first().json.lead.created_at }}",
+            "Notes": "={{ $('Validate & Sanitize').first().json.lead.notes }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "Name",
+              "displayName": "Name",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Company",
+              "displayName": "Company",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Source",
+              "displayName": "Source",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Status",
+              "displayName": "Status",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "options",
+              "options": [
+                {
+                  "name": "New",
+                  "value": "New"
+                },
+                {
+                  "name": "Contacted",
+                  "value": "Contacted"
+                },
+                {
+                  "name": "Qualified",
+                  "value": "Qualified"
+                },
+                {
+                  "name": "Lost",
+                  "value": "Lost"
+                }
+              ],
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Created_At",
+              "displayName": "Created_At",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "dateTime",
+              "readOnly": false,
+              "removed": false
+            },
+            {
+              "id": "Notes",
+              "displayName": "Notes",
+              "required": false,
+              "defaultMatch": false,
+              "canBeUsedToMatch": true,
+              "display": true,
+              "type": "string",
+              "readOnly": false,
+              "removed": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "id": "64cf7505-0349-47f6-a205-d0e03d93a003",
+      "name": "Create New Lead",
+      "type": "n8n-nodes-base.airtable",
+      "typeVersion": 2.1,
+      "position": [
+        400,
+        112
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('Validate & Sanitize').first().json.lead.email }}",
+        "subject": "=Welcome to YOUR_COMPANY_NAME, {{ $('Validate & Sanitize').first().json.lead.name }}! 🎉",
+        "message": "=<div style=\"font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;\">\n  <h2 style=\"color: #2c3e50;\">Hi {{ $('Validate & Sanitize').first().json.lead.name }},</h2>\n  <p style=\"font-size: 16px; line-height: 1.6; color: #34495e;\">\n    Thank you for reaching out to YOUR_COMPANY_NAME! We've received your inquiry and our team will contact you within 24 hours.\n  </p>\n  <p style=\"font-size: 16px; line-height: 1.6; color: #34495e;\">\n    In the meantime, feel free to check out our resources:\n  </p>\n  <ul style=\"font-size: 16px; line-height: 1.8;\">\n    <li><a href=\"https://yourcompany.com/blog\" style=\"color: #3498db;\">Our Blog</a></li>\n    <li><a href=\"https://yourcompany.com/case-studies\" style=\"color: #3498db;\">Case Studies</a></li>\n  </ul>\n  <p style=\"font-size: 16px; color: #34495e;\">\n    Best regards,<br>\n    <strong>The YOUR_COMPANY_NAME Team</strong>\n  </p>\n  <hr style=\"border: none; border-top: 1px solid #ecf0f1; margin: 30px 0;\">\n  <p style=\"font-size: 12px; color: #95a5a6;\">\n    This is an automated message. If you have any questions, reply to this email.\n  </p>\n</div>",
+        "options": {}
+      },
+      "id": "6f47a8e5-7837-489a-bca7-f955d89d583e",
+      "name": "Send Welcome Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        624,
+        16
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "webhookId": "c9e87a13-dc3c-4f29-8ce7-1f1ee2ade9f5"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "YOUR_SLACK_SALES_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "=🎯 *New Lead Alert!*\n\n*Name:* {{ $('Validate & Sanitize').first().json.lead.name }}\n*Email:* {{ $('Validate & Sanitize').first().json.lead.email }}\n*Company:* {{ $('Validate & Sanitize').first().json.lead.company }}\n*Phone:* {{ $('Validate & Sanitize').first().json.lead.phone || 'N/A' }}\n*Source:* {{ $('Validate & Sanitize').first().json.lead.source }}\n*Notes:* {{ $('Validate & Sanitize').first().json.lead.notes || 'None' }}\n\n👉 <https://airtable.com/YOUR_AIRTABLE_BASE_ID|View in CRM>",
+        "otherOptions": {}
+      },
+      "id": "3492eb29-7525-4ac4-8de7-0d245d840ef4",
+      "name": "Notify Sales Team",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        848,
+        16
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "webhookId": "6cf2c369-6697-45c3-9328-6ee1fd559063"
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "YOUR_SLACK_ERRORS_CHANNEL_ID",
+          "mode": "id"
+        },
+        "text": "=⚠️ *Invalid Lead Submission*\n\n*Errors:* {{ $json.errors.join(', ') }}\n*Received data:* ```{{ JSON.stringify($json.lead, null, 2) }}```\n*Timestamp:* {{ $now.toISO() }}",
+        "otherOptions": {}
+      },
+      "id": "53dab6df-409b-4335-91bc-77634fa7f2f8",
+      "name": "Log Invalid Submission",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [
+        -48,
+        208
+      ],
+      "webhookId": "ae6cda4e-58d2-4230-8a21-8d0898e8746f"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"status\": \"success\", \"message\": \"Lead received and processed\" }",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "3111827f-8f84-4e88-aec4-76e9a39344b3",
+      "name": "Respond Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1072,
+        16
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { status: 'error', message: 'Validation failed', errors: $json.errors } }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "ac8634ec-0b20-477f-9b48-f841e6d3a445",
+      "name": "Respond Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        176,
+        208
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook - New Lead": {
+      "main": [
+        [
+          {
+            "node": "Validate & Sanitize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Sanitize": {
+      "main": [
+        [
+          {
+            "node": "IF Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Valid": {
+      "main": [
+        [
+          {
+            "node": "Search Existing Lead",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Invalid Submission",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Existing Lead": {
+      "main": [
+        [
+          {
+            "node": "IF Lead Exists",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Lead Exists": {
+      "main": [
+        [
+          {
+            "node": "Update Existing Lead",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Create New Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update Existing Lead": {
+      "main": [
+        [
+          {
+            "node": "Send Welcome Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create New Lead": {
+      "main": [
+        [
+          {
+            "node": "Send Welcome Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Welcome Email": {
+      "main": [
+        [
+          {
+            "node": "Notify Sales Team",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Notify Sales Team": {
+      "main": [
+        [
+          {
+            "node": "Respond Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Invalid Submission": {
+      "main": [
+        [
+          {
+            "node": "Respond Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "tags": [
+    {
+      "name": "crm"
+    },
+    {
+      "name": "lead-management"
+    },
+    {
+      "name": "production"
+    }
+  ]
+}
