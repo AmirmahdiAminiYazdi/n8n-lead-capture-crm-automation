@@ -234,8 +234,8 @@ MIT — see [LICENSE](LICENSE)
 
 **Your Name** — Automation Engineer focused on n8n & business workflows
 
-- 🔗 LinkedIn: [linkedin.com/in/your-profile](https://linkedin.com/in/your-profile)
-- 💼 Portfolio: [your-website.com](https://your-website.com)
+- 🔗 LinkedIn: [linkedin.com/in/your-profile](https://www.linkedin.com/in/amirmahdiaminiyazdi/)
+
 
 ---
 
